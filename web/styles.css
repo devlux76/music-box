@@ -141,3 +141,8 @@ table.files td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .notice p { margin: 0 0 6px; }
 .notice p:last-child { margin: 0; }
 .notice code { background: var(--panel-2); padding: 1px 5px; border-radius: 4px; }
+
+.model { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; margin: 8px 0 4px; display: grid; gap: 6px; }
+.model-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: .9rem; }
+.model-actions { display: inline-flex; gap: 8px; align-items: center; }
+.model .hint { margin: 0; }

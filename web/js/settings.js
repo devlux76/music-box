@@ -3,6 +3,7 @@
 export const SETTINGS_KEY = 'music-box:settings:v1';
 
 export const DEFAULTS = Object.freeze({
+  engine: '',             // '' = this browser when it has WebGPU, else the server
   serverUrl: '',          // empty = the server that served this page
   cot: 'full',
   cfgScale: '',

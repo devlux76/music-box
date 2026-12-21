@@ -58,17 +58,19 @@ export class Library {
   }
 
   // ── jobs ───────────────────────────────────────────────────────────────
-  async startSongs(form, seeds, { parentId = null, relation = null } = {}) {
+  async startSongs(form, seeds, { parentId = null, relation = null, engine = 'server' } = {}) {
     const title = String(form.title || '').trim();
     const records = [];
     for (const [i, seed] of seeds.entries()) {
       const request = toServerRequest(form, seed);
-      const job = await this.client.submit(request);
+      const job = engine === 'webgpu'
+        ? { id: `local-${this.uuid()}`, status: 'queued', stage: 'queued', progress: 0 }
+        : await this.client.submit(request);
       const record = {
-        jobId: job.id, kind: 'generate', state: jobState(job.status), stage: job.stage, progress: job.progress,
+        jobId: job.id, kind: engine === 'webgpu' ? 'webgpu' : 'generate', state: jobState(job.status), stage: job.stage, progress: job.progress,
         request, seedSource: form.seedSource || 'random',
         title: title ? (seeds.length > 1 ? `${title} (${i + 1})` : title) : defaultTitle(form),
-        parentId, relation, createdAt: this.now(), serverUrl: this.client.base || globalThis.location?.origin || '',
+        parentId, relation, createdAt: this.now(), serverUrl: engine === 'webgpu' ? '' : (this.client?.base || globalThis.location?.origin || ''),
       };
       await this.db.put('jobs', record);
       records.push(record);
@@ -96,7 +98,11 @@ export class Library {
   jobs() { return this.db.getAll('jobs'); }
 
   async cancelJob(jobId) {
-    try { await this.client.cancel(jobId); } catch (err) { if (err.status !== 404) throw err; }
+    const job = await this.db.get('jobs', jobId);
+    if (job?.kind === 'webgpu') this.onCancelLocal?.(jobId);
+    else {
+      try { await this.client.cancel(jobId); } catch (err) { if (err.status !== 404) throw err; }
+    }
     await this.db.update('jobs', jobId, (j) => ({ ...j, state: 'cancelled' }));
     this.onChange('jobs');
   }
@@ -117,7 +123,7 @@ export class Library {
   /** Ask the server about one job; save the song when it is done. */
   async pollJob(jobId) {
     const record = await this.db.get('jobs', jobId);
-    if (!record || ['failed', 'cancelled'].includes(record.state)) return record;
+    if (!record || ['failed', 'cancelled'].includes(record.state) || record.kind === 'webgpu') return record;
     let status;
     try {
       status = await this.client.job(jobId);
@@ -164,6 +170,25 @@ export class Library {
       files.push({ name: meta.name, size: bytes.length, sha256, crc32: crc32(bytes), mime: meta.mime, role: meta.role });
     }
     const request = record.kind === 'decode' ? { ...(record.inherit?.request || {}), seed: record.request.seed } : record.request;
+    return this._storeSong({ record, songId, files, run, effective, request, server: { url: record.serverUrl || '', jobId } });
+  }
+
+  /** Save a song made in this browser: files = [{ name, bytes, mime, role }]. */
+  async saveLocalSong(jobId, { files: made, run, effective }) {
+    let record = await this.db.get('jobs', jobId);
+    if (!record) return null;
+    const songId = record.songId || this.uuid();
+    if (!record.songId) record = await this.db.update('jobs', jobId, (j) => ({ ...j, songId, state: 'importing' }));
+    const files = [];
+    for (const f of made) {
+      await this.files.write(songId, f.name, f.bytes);
+      files.push({ name: f.name, size: f.bytes.length, sha256: await sha256Hex(f.bytes), crc32: crc32(f.bytes), mime: f.mime, role: f.role });
+    }
+    return this._storeSong({ record, songId, files, run, effective, request: record.request, server: null });
+  }
+
+  async _storeSong({ record, songId, files, run, effective, request, server }) {
+    const jobId = record.jobId;
     const now = this.now();
     const song = {
       schema: SONG_SCHEMA,
@@ -181,19 +206,19 @@ export class Library {
       relation: record.relation || null,
       backend: run ? {
         name: run.backend, model: run.model, base_model: run.base_model, variant: run.variant,
-        revision: run.revision ?? null, vae: run.vae ?? null, versions: run.versions || {},
+        revision: run.revision ?? null, vae: run.vae ?? null, engine: run.engine ?? null, versions: run.versions || {},
       } : null,
       run: run ? {
         duration_seconds: run.duration_seconds ?? null, sample_rate: run.sample_rate ?? null,
         timings_seconds: run.timings_seconds || {}, truncated: run.truncated ?? null,
       } : null,
       files,
-      server: { url: record.serverUrl || '', jobId },
+      server,
       source: 'generated',
     };
     await this.db.put('songs', song);
     await this.db.delete('jobs', jobId);
-    if (this.settings().deleteServerCopy) {
+    if (server && this.settings().deleteServerCopy) {
       try { await this.client.remove(jobId); } catch { /* the server copy is only a backup */ }
     }
     this.onChange('songs');

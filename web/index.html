@@ -24,6 +24,17 @@
     <section class="panel create" aria-labelledby="create-h">
       <h2 id="create-h">Create</h2>
       <div class="notice" id="server-notice" hidden></div>
+      <div class="model" id="model-panel" hidden>
+        <div class="model-row">
+          <span id="model-text">YuE2 in this browser: checking…</span>
+          <span class="model-actions">
+            <button type="button" id="model-load">Download</button>
+            <button type="button" class="link" id="model-clear" hidden>Remove</button>
+          </span>
+        </div>
+        <div class="bar" id="model-bar" hidden><div></div></div>
+        <p class="hint">YuE2 runs here on your GPU (WebGPU). Weights by m-a-p, browser build by mrfakename, licensed CC BY-NC 4.0 (non-commercial).</p>
+      </div>
       <form id="create-form" autocomplete="off">
         <label>Title <span class="hint">(optional)</span>
           <input name="title" maxlength="120" placeholder="Name it now or later">
@@ -139,6 +150,13 @@
   <dialog id="settings" class="sheet small">
     <form method="dialog" id="settings-form">
       <h2>Settings</h2>
+      <label>Make songs with
+        <select name="engine">
+          <option value="">Automatic (this browser if it has WebGPU)</option>
+          <option value="webgpu">This browser (WebGPU, no server needed)</option>
+          <option value="server">The music-box server on this Mac</option>
+        </select>
+      </label>
       <label>Server address <span class="hint">(empty means the music-box server on this Mac)</span>
         <input name="serverUrl" placeholder="http://localhost:8787">
       </label>

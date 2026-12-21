@@ -8,6 +8,8 @@ import { ServerClient } from './api.js';
 import { Library, defaultTitle } from './library.js';
 import { loadSettings, saveSettings } from './settings.js';
 import { parseSeed, randomSeed, seedsFor } from './seed.js';
+import { ENGINE, WebGpuEngine, buildEngineSource, clearModelCache, modelCacheInfo, webgpuAvailable } from './engine-webgpu.js';
+import { LocalRunner, tokenizerLoader, DEFAULT_SECONDS } from './runner.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 let settings = loadSettings();
@@ -18,6 +20,11 @@ let songsCache = [];
 let playingId = null;
 let currentUrl = null;
 let serverInfo = null;
+let engine = null;   // WebGpuEngine, created on first use
+let runner = null;
+let engineSource = null;
+const getEngineSource = () => (engineSource ??= buildEngineSource().catch((e) => { engineSource = null; throw e; }));
+const currentEngine = () => settings.engine || (webgpuAvailable() ? 'webgpu' : 'server');
 
 const BUILTIN_PRESETS = [
   'warm indie folk, fingerpicked acoustic guitar, soft harmonies',
@@ -104,7 +111,9 @@ async function renderStorage() {
   const { usage = 0, quota = 0 } = await navigator.storage.estimate();
   const persisted = await navigator.storage.persisted?.();
   $('#storage-fill').style.width = quota ? `${Math.min(100, (usage / quota) * 100).toFixed(1)}%` : '0';
-  text.textContent = `${fmtBytes(usage)} used of about ${fmtBytes(quota)} available. ` +
+  const model = await modelCacheInfo();
+  text.textContent = `${fmtBytes(usage)} used of about ${fmtBytes(quota)} available` +
+    (model.bytes ? ` (the YuE2 model is ${fmtBytes(model.bytes)} of that). ` : '. ') +
     (persisted ? 'Protected from automatic clearing.' : 'Not yet protected from automatic clearing.');
   $('#persist-btn').hidden = !!persisted;
 }
@@ -119,13 +128,16 @@ const serverBase = () => settings.serverUrl || (servedByServer() ? '' : LOCAL_SE
 function renderServerNotice(online) {
   const box = $('#server-notice');
   const hosted = !servedByServer();
-  if (online && !hosted) { box.hidden = true; return; }
+  const useServer = currentEngine() === 'server';
   const parts = [];
-  if (!online) {
+  if (useServer && !webgpuAvailable() && settings.engine !== 'server') {
+    parts.push(h('p', {}, 'This browser has no WebGPU, so it can\'t run YuE2 itself. Chrome, Edge or Safari 26 on a Mac with Apple silicon can.'));
+  }
+  if (useServer && !online) {
     parts.push(h('p', {}, h('strong', {}, 'Making songs needs the music-box server running on your Mac. '),
       'In the music-box folder, run ', h('code', {}, './start.sh'), '. Your library, playback, downloads, import and export all work without it.'));
   }
-  if (hosted) {
+  if (hosted && useServer) {
     parts.push(h('p', { class: 'hint' }, 'This copy of the app is served from GitHub Pages and keeps its own library in this browser, separate from the copy at ',
       h('code', {}, LOCAL_SERVER), '. Export and import move songs between them. Safari may block this page from reaching the server on your Mac; if songs won\'t start, use Chrome or open ',
       h('code', {}, LOCAL_SERVER), ' instead.'));
@@ -149,6 +161,106 @@ async function refreshServer() {
     $('.label', el).textContent = 'Server offline';
     renderServerNotice(false);
   }
+}
+
+// ── browser model (WebGPU) ───────────────────────────────────────────────
+function getEngine() {
+  if (!engine) {
+    engine = new WebGpuEngine({
+      createWorker: async () => {
+        const { source } = await getEngineSource();
+        return new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })), { type: 'module', name: 'yue2-webgpu' });
+      },
+    });
+    const files = {};
+    engine.on((m) => {
+      if (m.type === 'file') {
+        files[m.name] = m;
+        const loaded = Object.values(files).reduce((n, f) => n + (f.loaded || 0), 0);
+        const allCached = Object.values(files).every((f) => f.cached);
+        showModelProgress(loaded / ENGINE.modelBytes, allCached ? 'Reading the model from this browser…'
+          : `Downloading the model: ${fmtBytes(loaded)} of ${fmtBytes(ENGINE.modelBytes)}`);
+      } else if (m.type === 'status' && !engine.info) {
+        showModelProgress(null, m.msg);
+      } else if (m.type === 'ready') {
+        renderModelPanel();
+      } else if (m.type === 'error' && !engine.info) {
+        $('#model-text').textContent = `The browser model could not start: ${m.msg}`;
+        $('#model-bar').hidden = true;
+      }
+    });
+    runner = new LocalRunner({ lib, engine, loadTokenizer: tokenizerLoader(getEngineSource), onChange: () => renderQueue() });
+  }
+  return engine;
+}
+
+function showModelProgress(fraction, text) {
+  $('#model-text').textContent = text;
+  const bar = $('#model-bar');
+  bar.hidden = false;
+  if (fraction !== null) bar.firstElementChild.style.width = `${Math.min(100, fraction * 100).toFixed(1)}%`;
+  $('#model-load').disabled = true;
+}
+
+async function renderModelPanel() {
+  const panel = $('#model-panel');
+  const useBrowser = currentEngine() === 'webgpu';
+  panel.hidden = !useBrowser;
+  const guidance = fields().cfgScale;
+  guidance.disabled = useBrowser;
+  guidance.placeholder = useBrowser ? 'Not used here' : 'Default';
+  fields().maxSeconds.placeholder = useBrowser ? String(DEFAULT_SECONDS) : 'Full';
+  fields().maxSeconds.max = useBrowser ? '240' : '600';
+  if (!useBrowser) return;
+  const load = $('#model-load');
+  const clear = $('#model-clear');
+  if (!webgpuAvailable()) {
+    $('#model-text').textContent = 'This browser has no WebGPU. Use Chrome, Edge or Safari 26, or switch to the server in Settings.';
+    load.hidden = true; clear.hidden = true;
+    return;
+  }
+  if (engine?.info) {
+    $('#model-text').textContent = `YuE2 is ready on ${engine.info.adapter || 'your GPU'}.`;
+    $('#model-bar').hidden = true;
+    load.hidden = true;
+    clear.hidden = true;
+    return;
+  }
+  const info = await modelCacheInfo();
+  $('#model-bar').hidden = true;
+  load.disabled = false;
+  load.hidden = false;
+  clear.hidden = info.files === 0;
+  if (info.complete) {
+    $('#model-text').textContent = `YuE2 is downloaded (${fmtBytes(info.bytes)} in this browser).`;
+    load.textContent = 'Load now';
+  } else if (info.files) {
+    $('#model-text').textContent = `YuE2 is partly downloaded (${fmtBytes(info.bytes)} of ${fmtBytes(info.totalBytes)}).`;
+    load.textContent = 'Finish download';
+  } else {
+    $('#model-text').textContent = `YuE2 runs in this browser after a one-time ${fmtBytes(ENGINE.modelBytes)} download.`;
+    load.textContent = 'Download';
+  }
+}
+
+async function loadModel() {
+  try {
+    await getEngine().load();
+    await askPersist(true);
+  } catch (e) {
+    $('#model-text').textContent = `The browser model could not start: ${e.message}`;
+    $('#model-bar').hidden = true;
+    $('#model-load').disabled = false;
+  }
+  renderModelPanel();
+  renderStorage();
+}
+
+async function clearModel() {
+  if (!confirm(`Remove the downloaded YuE2 model (${fmtBytes(ENGINE.modelBytes)}) from this browser? Your songs stay. You can download it again later.`)) return;
+  await clearModelCache();
+  renderModelPanel();
+  renderStorage();
 }
 
 // ── create form ──────────────────────────────────────────────────────────
@@ -240,9 +352,16 @@ async function onCreate(event) {
   if (v.abc.trim() && v.cot === 'off') { err.textContent = 'A score needs the plan set to melody and chords or melody only.'; err.hidden = false; return; }
   const seeds = seedsFor({ typed, count: v.versions });
   const btn = $('#create-btn');
+  const which = currentEngine();
+  if (which === 'webgpu' && !webgpuAvailable()) {
+    err.textContent = 'This browser has no WebGPU. Switch to the music-box server in Settings.';
+    err.hidden = false;
+    return;
+  }
   btn.disabled = true;
   try {
-    await lib.startSongs({ ...v, seedSource: typed === null ? 'random' : 'manual' }, seeds);
+    await lib.startSongs({ ...v, seedSource: typed === null ? 'random' : 'manual' }, seeds, { engine: which });
+    if (which === 'webgpu') { getEngine(); runner.kick().then(renderModelPanel); }
     if (!v.seedLocked) fields().seed.value = '';
     toast(seeds.length > 1 ? `Started ${seeds.length} versions (seeds ${seeds.join(', ')}).` : `Started with seed ${seeds[0]}.`);
     pollSoon(200);
@@ -290,7 +409,7 @@ async function renderQueue() {
     const final = ['failed', 'cancelled'].includes(j.state);
     const pct = Math.round((j.progress || 0) * 100);
     const label = {
-      queued: 'Waiting for the model', running: `${j.stage || 'working'} · ${pct}%`, importing: 'Saving every file…',
+      queued: j.kind === 'webgpu' ? 'Waiting its turn in this browser' : 'Waiting for the model', running: `${j.stage || 'working'} · ${pct}%`, importing: 'Saving every file…',
       failed: 'Failed', cancelled: 'Cancelled',
     }[j.state] || j.state;
     return h('div', { class: `job ${j.state}` },
@@ -428,7 +547,7 @@ async function openDetails(id) {
       h('dt', {}, 'Guidance'), h('dd', {}, String(r.cfg_scale ?? song.effectiveRequest?.cfg_scale_effective ?? 'default')),
       h('dt', {}, 'Flow steps'), h('dd', {}, String(r.steps ?? song.effectiveRequest?.steps_effective ?? 'default')),
       h('dt', {}, 'Length'), h('dd', {}, song.run?.duration_seconds ? fmtTime(song.run.duration_seconds) : '—'),
-      h('dt', {}, 'Made with'), h('dd', {}, song.backend ? `${song.backend.name} · ${song.backend.model || ''} ${song.backend.variant || ''}${song.backend.revision ? ` @ ${song.backend.revision.slice(0, 10)}` : ''}` : '—'),
+      h('dt', {}, 'Made with'), h('dd', {}, song.backend ? `${song.backend.name} · ${song.backend.model || ''} ${song.backend.variant || ''}${song.backend.revision ? ` @ ${song.backend.revision.slice(0, 10)}` : ''}${song.backend.name === 'webgpu' ? ' (in this browser)' : ''}` : '—'),
       h('dt', {}, 'Versions'), h('dd', {}, song.backend?.versions ? Object.entries(song.backend.versions).map(([k, v]) => `${k} ${v}`).join(' · ') : '—'),
       h('dt', {}, 'Timings'), h('dd', {}, song.run?.timings_seconds ? Object.entries(song.run.timings_seconds).map(([k, v]) => `${k} ${v}s`).join(' · ') : '—'),
       h('dt', {}, 'Created'), h('dd', {}, fmtDate(song.createdAt)),
@@ -446,7 +565,7 @@ async function openDetails(id) {
       h('button', { type: 'button', onclick: () => { reuse(song, false); dlg.close(); } }, 'Reuse settings'),
       h('button', { type: 'button', onclick: () => { reuse(song, true); dlg.close(); } }, 'Same seed again'),
       score ? h('button', { type: 'button', onclick: () => { editScore(song, score); dlg.close(); } }, 'Edit score') : null,
-      song.files.some((f) => f.role === 'latents') ? h('button', { type: 'button', onclick: async () => {
+      song.files.some((f) => f.role === 'latents') && song.backend?.name !== 'webgpu' ? h('button', { type: 'button', onclick: async () => {
         try { await lib.startRerender(song); toast('Rendering the audio again from the saved latents.'); pollSoon(200); dlg.close(); } catch (e) { toast(e.message); }
       } }, 'Re-render audio') : null,
       h('button', { type: 'button', onclick: () => downloadBundle(song) }, 'Download everything'),
@@ -515,6 +634,7 @@ async function importFiles(files) {
 // ── settings ─────────────────────────────────────────────────────────────
 function openSettings() {
   const f = $('#settings-form').elements;
+  f.engine.value = settings.engine;
   f.serverUrl.value = settings.serverUrl;
   f.deleteServerCopy.checked = settings.deleteServerCopy;
   $('#settings').showModal();
@@ -523,7 +643,8 @@ function openSettings() {
 function onSettingsClose() {
   if ($('#settings').returnValue !== 'save') return;
   const f = $('#settings-form').elements;
-  settings = saveSettings({ serverUrl: f.serverUrl.value.trim(), deleteServerCopy: f.deleteServerCopy.checked });
+  settings = saveSettings({ engine: f.engine.value, serverUrl: f.serverUrl.value.trim(), deleteServerCopy: f.deleteServerCopy.checked });
+  renderModelPanel();
   client = new ServerClient(serverBase());
   lib.client = client;
   refreshServer();
@@ -568,6 +689,8 @@ async function main() {
   $('#export-all').addEventListener('click', exportAll);
   $('#import-file').addEventListener('change', (e) => importFiles([...e.target.files]));
   $('#open-settings').addEventListener('click', openSettings);
+  $('#model-load').addEventListener('click', loadModel);
+  $('#model-clear').addEventListener('click', clearModel);
   $('#settings').addEventListener('close', onSettingsClose);
   const audio = $('#audio');
   audio.addEventListener('volumechange', () => { settings = saveSettings({ volume: audio.volume }); });
@@ -578,7 +701,10 @@ async function main() {
     if (zips.length) { e.preventDefault(); importFiles(zips); }
   });
 
-  await Promise.all([renderPresets(), renderLibrary(), renderQueue(), refreshServer()]);
+  await Promise.all([renderPresets(), renderLibrary(), renderQueue(), refreshServer(), renderModelPanel()]);
+  if ((await lib.jobs()).some((j) => j.kind === 'webgpu' && ['queued', 'running', 'importing'].includes(j.state))) {
+    if (webgpuAvailable()) { getEngine(); runner.kick().then(renderModelPanel); }
+  }
   const serverTimer = setInterval(refreshServer, 15000);
   if (serverInfo) {
     try { await lib.adoptServerJobs(); } catch { /* fine */ }
