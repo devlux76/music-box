@@ -1,0 +1,14 @@
+{
+  "name": "music-box",
+  "private": true,
+  "type": "module",
+  "description": "Browser song maker for YuE2 that keeps every song and all of its generation data.",
+  "scripts": {
+    "test": "node --test web/tests/*.test.mjs",
+    "test:server": "python3 -m pytest -q server/tests"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.0.0",
+    "jsdom": "^31.3.0"
+  }
+}

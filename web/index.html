@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>music-box</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><span>music-box</span></div>
+    <div class="server" id="server-status" role="status" aria-live="polite">
+      <span class="dot"></span><span class="label">Connecting…</span>
+    </div>
+    <button class="ghost" id="open-settings" type="button" aria-label="Settings">Settings</button>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main class="layout">
+    <section class="panel create" aria-labelledby="create-h">
+      <h2 id="create-h">Create</h2>
+      <form id="create-form" autocomplete="off">
+        <label>Title <span class="hint">(optional)</span>
+          <input name="title" maxlength="120" placeholder="Name it now or later">
+        </label>
+
+        <label>Style
+          <textarea name="style" rows="3" required maxlength="2000"
+            placeholder="Genre, mood, instruments and voice, e.g. dusty soul, slow groove, Wurlitzer, brushed drums, husky alto"></textarea>
+        </label>
+        <div class="chips" id="presets" aria-label="Style presets"></div>
+        <button type="button" class="link" id="save-preset">Save this style as a preset</button>
+
+        <label>Lyrics <span class="hint">(leave empty for an instrumental)</span>
+          <textarea name="lyrics" rows="10" maxlength="20000" placeholder="[Verse]&#10;…&#10;[Chorus]&#10;…"></textarea>
+        </label>
+        <div class="chips" id="section-tags" aria-label="Insert a section tag">
+          <button type="button" data-tag="[Intro]">Intro</button>
+          <button type="button" data-tag="[Verse]">Verse</button>
+          <button type="button" data-tag="[Pre-Chorus]">Pre-chorus</button>
+          <button type="button" data-tag="[Chorus]">Chorus</button>
+          <button type="button" data-tag="[Bridge]">Bridge</button>
+          <button type="button" data-tag="[Outro]">Outro</button>
+        </div>
+
+        <fieldset class="seed">
+          <legend>Seed</legend>
+          <div class="seed-row">
+            <input name="seed" inputmode="numeric" pattern="[0-9,_ ]*" placeholder="Random each time" aria-label="Seed">
+            <button type="button" id="roll-seed" title="Pick a random seed" aria-label="Pick a random seed">🎲</button>
+            <label class="inline"><input type="checkbox" name="seedLocked"> Keep</label>
+          </div>
+          <p class="hint" id="seed-hint">Leave it empty for a new random seed each time. Every song keeps its seed so you can make it again.</p>
+        </fieldset>
+
+        <div class="row">
+          <label>Plan
+            <select name="cot">
+              <option value="full">Melody and chords</option>
+              <option value="melody">Melody only</option>
+              <option value="off">No plan</option>
+            </select>
+          </label>
+          <label>Versions
+            <select name="versions">
+              <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+            </select>
+          </label>
+        </div>
+
+        <details class="advanced">
+          <summary>Advanced</summary>
+          <div class="row">
+            <label>Guidance <input name="cfgScale" type="number" step="0.05" min="0.5" max="5" placeholder="Default"></label>
+            <label>Flow steps <input name="steps" type="number" step="1" min="4" max="128" placeholder="Default"></label>
+            <label>Max length (s) <input name="maxSeconds" type="number" step="1" min="5" max="600" placeholder="Full"></label>
+          </div>
+          <label>Score (ABC notation) <span class="hint">(optional; used with a plan)</span>
+            <textarea name="abc" rows="6" spellcheck="false" placeholder="X:1&#10;M:4/4&#10;K:C&#10;…"></textarea>
+          </label>
+        </details>
+
+        <p class="error" id="create-error" role="alert" hidden></p>
+        <button type="submit" class="primary" id="create-btn">Create</button>
+      </form>
+    </section>
+
+    <section class="panel library" aria-labelledby="library-h">
+      <div class="queue" id="queue" aria-live="polite"></div>
+
+      <div class="library-head">
+        <h2 id="library-h">Library <span class="count" id="song-count"></span></h2>
+        <div class="tools">
+          <input type="search" id="search" placeholder="Search titles, styles, lyrics, seeds" aria-label="Search the library">
+          <select id="filter" aria-label="Filter">
+            <option value="all">All songs</option>
+            <option value="favorites">Favorites</option>
+          </select>
+          <select id="sort" aria-label="Sort">
+            <option value="newest">Newest</option>
+            <option value="oldest">Oldest</option>
+            <option value="title">Title</option>
+          </select>
+        </div>
+      </div>
+      <ul class="songs" id="songs"></ul>
+      <p class="empty" id="empty" hidden>Your songs will appear here, each with everything it was made from.</p>
+
+      <div class="storage" id="storage">
+        <div class="meter"><div class="fill" id="storage-fill"></div></div>
+        <p id="storage-text" class="hint">Checking storage…</p>
+        <div class="storage-actions">
+          <button type="button" id="persist-btn">Keep my songs from being cleared</button>
+          <button type="button" id="export-all">Export library</button>
+          <label class="button">Import<input type="file" id="import-file" accept=".zip,application/zip" multiple hidden></label>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="player" id="player" hidden>
+    <div class="now"><strong id="now-title"></strong><span id="now-meta" class="hint"></span></div>
+    <audio id="audio" controls preload="metadata"></audio>
+  </footer>
+
+  <dialog id="details" class="sheet">
+    <form method="dialog" class="sheet-head">
+      <input id="d-title" aria-label="Title" maxlength="120">
+      <button class="ghost" value="close" aria-label="Close">Close</button>
+    </form>
+    <div class="sheet-body" id="d-body"></div>
+  </dialog>
+
+  <dialog id="settings" class="sheet small">
+    <form method="dialog" id="settings-form">
+      <h2>Settings</h2>
+      <label>Server address <span class="hint">(empty means this page's own server)</span>
+        <input name="serverUrl" placeholder="http://localhost:8787">
+      </label>
+      <label class="inline"><input type="checkbox" name="deleteServerCopy">
+        Remove the server's copy once a song is saved in this browser</label>
+      <p class="hint">The server keeps its own copy of every finished song in its data folder until you remove it. That copy is a free backup.</p>
+      <div class="sheet-actions">
+        <button value="cancel" class="ghost">Cancel</button>
+        <button value="save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

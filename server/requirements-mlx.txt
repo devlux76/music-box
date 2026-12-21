@@ -1,0 +1,5 @@
+# What the MLX port of YuE2 needs (from its model card). Apple Silicon only.
+mlx
+tiktoken
+numpy
+huggingface_hub
