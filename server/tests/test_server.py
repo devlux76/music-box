@@ -175,3 +175,18 @@ def test_npy_roundtrip():
     assert len(blob) % 64 == 6 * 4 % 64 or blob[6] == 1
     shape, dtype, values = npy.loads(blob)
     assert shape == (2, 3) and dtype == "<i4" and values == [1, 2, 3, 4, 5, 6]
+
+
+def test_pages_copy_may_call_the_local_server(server):
+    base, _, _ = server
+    pages = "https://devlux76.github.io"
+    status, _, headers = call(base, "/api/jobs", "OPTIONS", headers={
+        "Origin": pages, "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type", "Access-Control-Request-Private-Network": "true"})
+    assert status == 204
+    assert headers["Access-Control-Allow-Origin"] == pages
+    assert headers["Access-Control-Allow-Private-Network"] == "true"
+    status, raw, headers = call(base, "/api/jobs", "POST", SONG, headers={"Origin": pages})
+    assert status == 202 and headers["Access-Control-Allow-Origin"] == pages
+    status, _, headers = call(base, "/api/info", headers={"Origin": "https://evil.example"})
+    assert "Access-Control-Allow-Origin" not in headers

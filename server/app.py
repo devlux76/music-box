@@ -35,6 +35,8 @@ WEB_DIR = ROOT / "web"
 MAX_UPLOAD = 256 * 1024 * 1024
 MAX_JSON = 1024 * 1024
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
+# The copy of the web app on GitHub Pages may call this server from the browser.
+PAGES_ORIGIN = "https://devlux76.github.io"
 
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/javascript", ".mjs")
@@ -117,6 +119,11 @@ class Handler(BaseHTTPRequestHandler):
         self._cors()
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+        # Chrome asks before a public https page may reach a server on this machine.
+        if self.headers.get("Access-Control-Request-Private-Network") == "true" and \
+                self.headers.get("Origin") in self.allowed_origins:
+            self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -226,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(backend, data_dir: Path, host: str = "127.0.0.1", port: int = 8787,
-                allow_origins=(), allow_hosts=()):
+                allow_origins=(PAGES_ORIGIN,), allow_hosts=()):
     queue = JobQueue(data_dir, backend)
     handler = type("BoundHandler", (Handler,), {
         "queue": queue,
@@ -251,7 +258,8 @@ def main(argv=None) -> int:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8787)
     p.add_argument("--allow-origin", action="append", default=[],
-                   help="extra page origin allowed to call this server (for a server on another machine)")
+                   help="extra page origin allowed to call this server (the GitHub Pages copy is always allowed)")
+    p.add_argument("--no-pages", action="store_true", help="refuse the GitHub Pages copy of the app")
     p.add_argument("--allow-host", action="append", default=[], help="extra Host header name to accept")
     p.add_argument("--open", action="store_true", help="open the app in the default browser")
     p.add_argument("--mock-delay", type=float, default=0.4)
@@ -260,7 +268,8 @@ def main(argv=None) -> int:
     print(f"music-box: loading the {args.backend} backend…", flush=True)
     backend = load_backend(args.backend, model_dir=args.model_dir, variant=args.variant,
                            model_id=args.official_model, vae=args.vae, delay=args.mock_delay)
-    httpd = make_server(backend, Path(args.data_dir), args.host, args.port, args.allow_origin, args.allow_host)
+    origins = list(args.allow_origin) + ([] if args.no_pages else [PAGES_ORIGIN])
+    httpd = make_server(backend, Path(args.data_dir), args.host, args.port, origins, args.allow_host)
     url = f"http://localhost:{httpd.server_address[1]}/"
     print(f"music-box is running at {url}  (Ctrl+C to stop)", flush=True)
     if args.open:

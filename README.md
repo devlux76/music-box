@@ -8,6 +8,15 @@ browser (the app, your library)  ⇄  music-box server on localhost  ⇄  YuE2 (
 
 YuE2 can't run inside a browser yet (there's no ONNX or WebGPU build), so a small local server runs the model and the browser does everything else.
 
+## Open the app
+
+- **On GitHub Pages:** https://devlux76.github.io/music-box/ opens the app from anywhere. Your library, playback, downloads, import and export work there without the server. Making songs needs the music-box server running on your Mac (below), which the page reaches at `http://localhost:8787`.
+- **From the server itself:** `./start.sh` opens http://localhost:8787, which works in every browser.
+
+The two copies keep separate libraries, because a browser stores data per site. Export and import move songs between them.
+
+Chrome and Edge let an https page reach `http://localhost`. They may ask once for permission to reach devices on your local network. Firefox allows it too. **Safari may block it**, so in Safari use http://localhost:8787. The server only accepts the GitHub Pages copy and its own page, and `--no-pages` turns the Pages copy off.
+
 ## Start
 
 On an Apple Silicon Mac (the default 8-bit model is 4.2 GB, so 16 GB of memory should be enough; not yet measured):
@@ -81,7 +90,7 @@ The browser always chooses the seed (0 to 4294967295) and sends it, even for "ra
 ## Other ways to run the model
 
 - **Official PyTorch pipeline** (Linux, NVIDIA GPU with 24 GB): install the [YuE repo](https://github.com/multimodal-art-projection/YuE) into the active Python, then `./start.sh --official`. Add `--vae m-a-p/YuE2-Vae-legacy` for the benchmark decoder.
-- **A server on another machine:** run it with `--host 0.0.0.0 --allow-host <its name> --allow-origin http://localhost:8787`, then put its address under Settings in the app. The server only accepts requests from its own page and the origins you list.
+- **A server on another machine:** run it with `--host 0.0.0.0 --allow-host <its name> --allow-origin http://localhost:8787`, then put its address under Settings in the app. The server only accepts requests from its own page, the GitHub Pages copy and the origins you list.
 
 ## Server API
 

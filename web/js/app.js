@@ -110,6 +110,30 @@ async function renderStorage() {
 }
 
 // ── server status ────────────────────────────────────────────────────────
+// Served by the music-box server itself ('' = same origin), or a copy hosted
+// elsewhere (GitHub Pages) that talks to the server on this Mac.
+const LOCAL_SERVER = 'http://localhost:8787';
+const servedByServer = () => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+const serverBase = () => settings.serverUrl || (servedByServer() ? '' : LOCAL_SERVER);
+
+function renderServerNotice(online) {
+  const box = $('#server-notice');
+  const hosted = !servedByServer();
+  if (online && !hosted) { box.hidden = true; return; }
+  const parts = [];
+  if (!online) {
+    parts.push(h('p', {}, h('strong', {}, 'Making songs needs the music-box server running on your Mac. '),
+      'In the music-box folder, run ', h('code', {}, './start.sh'), '. Your library, playback, downloads, import and export all work without it.'));
+  }
+  if (hosted) {
+    parts.push(h('p', { class: 'hint' }, 'This copy of the app is served from GitHub Pages and keeps its own library in this browser, separate from the copy at ',
+      h('code', {}, LOCAL_SERVER), '. Export and import move songs between them. Safari may block this page from reaching the server on your Mac; if songs won\'t start, use Chrome or open ',
+      h('code', {}, LOCAL_SERVER), ' instead.'));
+  }
+  box.replaceChildren(...parts);
+  box.hidden = parts.length === 0;
+}
+
 async function refreshServer() {
   const el = $('#server-status');
   try {
@@ -118,10 +142,12 @@ async function refreshServer() {
     const model = serverInfo.backend === 'mock' ? 'test tones (not YuE2)' : `${serverInfo.model} ${serverInfo.variant || ''}`;
     $('.label', el).textContent = `${serverInfo.backend} · ${model}`;
     el.title = JSON.stringify(serverInfo.versions || {}, null, 1);
+    renderServerNotice(true);
   } catch {
     serverInfo = null;
     el.className = 'server down';
     $('.label', el).textContent = 'Server offline';
+    renderServerNotice(false);
   }
 }
 
@@ -221,7 +247,7 @@ async function onCreate(event) {
     toast(seeds.length > 1 ? `Started ${seeds.length} versions (seeds ${seeds.join(', ')}).` : `Started with seed ${seeds[0]}.`);
     pollSoon(200);
   } catch (e) {
-    err.textContent = e.offline ? 'The music-box server is not running. Start it with ./start.sh and try again.' : e.message;
+    err.textContent = e.offline ? 'The music-box server on your Mac isn\'t reachable. Start it with ./start.sh and try again.' : e.message;
     err.hidden = false;
   } finally {
     btn.disabled = false;
@@ -498,7 +524,7 @@ function onSettingsClose() {
   if ($('#settings').returnValue !== 'save') return;
   const f = $('#settings-form').elements;
   settings = saveSettings({ serverUrl: f.serverUrl.value.trim(), deleteServerCopy: f.deleteServerCopy.checked });
-  client = new ServerClient(settings.serverUrl);
+  client = new ServerClient(serverBase());
   lib.client = client;
   refreshServer();
 }
@@ -514,7 +540,7 @@ async function main() {
     banner(`This browser blocked its database (${e.message}). Songs can't be kept until that's fixed.`);
     return;
   }
-  client = new ServerClient(settings.serverUrl);
+  client = new ServerClient(serverBase());
   const files = new SongFiles({ workerUrl: new URL('./opfs-worker.js', import.meta.url) });
   lib = new Library({
     db, files, client, settings: () => settings,

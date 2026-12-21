@@ -23,6 +23,7 @@
   <main class="layout">
     <section class="panel create" aria-labelledby="create-h">
       <h2 id="create-h">Create</h2>
+      <div class="notice" id="server-notice" hidden></div>
       <form id="create-form" autocomplete="off">
         <label>Title <span class="hint">(optional)</span>
           <input name="title" maxlength="120" placeholder="Name it now or later">
@@ -138,7 +139,7 @@
   <dialog id="settings" class="sheet small">
     <form method="dialog" id="settings-form">
       <h2>Settings</h2>
-      <label>Server address <span class="hint">(empty means this page's own server)</span>
+      <label>Server address <span class="hint">(empty means the music-box server on this Mac)</span>
         <input name="serverUrl" placeholder="http://localhost:8787">
       </label>
       <label class="inline"><input type="checkbox" name="deleteServerCopy">
