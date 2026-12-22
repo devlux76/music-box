@@ -1,5 +1,5 @@
-# Publishes the browser app (web/) to GitHub Pages. Making songs still needs
-# the music-box server running on your Mac (./start.sh).
+# Publishes the standalone WebGPU browser app (web/) to GitHub Pages.
+# The local music-box server remains an optional fallback.
 name: Pages
 
 on:
