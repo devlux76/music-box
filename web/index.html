@@ -13,7 +13,7 @@
   <header class="topbar">
     <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><span>music-box</span></div>
     <div class="server" id="server-status" role="status" aria-live="polite">
-      <span class="dot"></span><span class="label">Connecting…</span>
+      <span class="dot"></span><span class="label">Browser mode</span>
     </div>
     <button class="ghost" id="open-settings" type="button" aria-label="Settings">Settings</button>
   </header>
@@ -152,9 +152,9 @@
       <h2>Settings</h2>
       <label>Make songs with
         <select name="engine">
-          <option value="">Automatic (this browser if it has WebGPU)</option>
+          <option value="">Default (this browser, no server)</option>
           <option value="webgpu">This browser (WebGPU, no server needed)</option>
-          <option value="server">The music-box server on this Mac</option>
+          <option value="server">Optional music-box server on this Mac</option>
         </select>
       </label>
       <label>Server address <span class="hint">(empty means the music-box server on this Mac)</span>

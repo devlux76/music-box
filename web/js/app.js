@@ -24,7 +24,7 @@ let engine = null;   // WebGpuEngine, created on first use
 let runner = null;
 let engineSource = null;
 const getEngineSource = () => (engineSource ??= buildEngineSource().catch((e) => { engineSource = null; throw e; }));
-const currentEngine = () => settings.engine || (webgpuAvailable() ? 'webgpu' : 'server');
+const currentEngine = () => settings.engine === 'server' ? 'server' : 'webgpu';
 
 const BUILTIN_PRESETS = [
   'warm indie folk, fingerpicked acoustic guitar, soft harmonies',
@@ -130,9 +130,6 @@ function renderServerNotice(online) {
   const hosted = !servedByServer();
   const useServer = currentEngine() === 'server';
   const parts = [];
-  if (useServer && !webgpuAvailable() && settings.engine !== 'server') {
-    parts.push(h('p', {}, 'This browser has no WebGPU, so it can\'t run YuE2 itself. Chrome, Edge or Safari 26 on a Mac with Apple silicon can.'));
-  }
   if (useServer && !online) {
     parts.push(h('p', {}, h('strong', {}, 'Making songs needs the music-box server running on your Mac. '),
       'In the music-box folder, run ', h('code', {}, './start.sh'), '. Your library, playback, downloads, import and export all work without it.'));
@@ -148,14 +145,26 @@ function renderServerNotice(online) {
 
 async function refreshServer() {
   const el = $('#server-status');
+  if (currentEngine() !== 'server') {
+    serverInfo = null;
+    el.className = 'server';
+    $('.label', el).textContent = webgpuAvailable() ? 'Browser mode' : 'WebGPU unavailable';
+    el.removeAttribute('title');
+    renderServerNotice(false);
+    return;
+  }
+  const checkedClient = client;
   try {
-    serverInfo = await client.info();
+    const info = await checkedClient.info();
+    if (currentEngine() !== 'server' || client !== checkedClient) return;
+    serverInfo = info;
     el.className = 'server ok';
     const model = serverInfo.backend === 'mock' ? 'test tones (not YuE2)' : `${serverInfo.model} ${serverInfo.variant || ''}`;
     $('.label', el).textContent = `${serverInfo.backend} · ${model}`;
     el.title = JSON.stringify(serverInfo.versions || {}, null, 1);
     renderServerNotice(true);
   } catch {
+    if (currentEngine() !== 'server' || client !== checkedClient) return;
     serverInfo = null;
     el.className = 'server down';
     $('.label', el).textContent = 'Server offline';
@@ -388,6 +397,7 @@ async function pollJobs() {
     console.warn('jobs', e);
   }
   for (const j of open) {
+    if (currentEngine() !== 'server' && j.kind !== 'webgpu') continue;
     try {
       const out = await lib.pollJob(j.jobId);
       if (out?.schema) {
@@ -565,7 +575,7 @@ async function openDetails(id) {
       h('button', { type: 'button', onclick: () => { reuse(song, false); dlg.close(); } }, 'Reuse settings'),
       h('button', { type: 'button', onclick: () => { reuse(song, true); dlg.close(); } }, 'Same seed again'),
       score ? h('button', { type: 'button', onclick: () => { editScore(song, score); dlg.close(); } }, 'Edit score') : null,
-      song.files.some((f) => f.role === 'latents') && song.backend?.name !== 'webgpu' ? h('button', { type: 'button', onclick: async () => {
+      song.files.some((f) => f.role === 'latents') && song.backend?.name !== 'webgpu' && currentEngine() === 'server' ? h('button', { type: 'button', onclick: async () => {
         try { await lib.startRerender(song); toast('Rendering the audio again from the saved latents.'); pollSoon(200); dlg.close(); } catch (e) { toast(e.message); }
       } }, 'Re-render audio') : null,
       h('button', { type: 'button', onclick: () => downloadBundle(song) }, 'Download everything'),
@@ -647,7 +657,12 @@ function onSettingsClose() {
   renderModelPanel();
   client = new ServerClient(serverBase());
   lib.client = client;
-  refreshServer();
+  refreshServer().then(async () => {
+    if (currentEngine() === 'server' && serverInfo) {
+      try { await lib.adoptServerJobs(); } catch { /* optional server */ }
+    }
+    pollSoon(200);
+  });
 }
 
 // ── start ────────────────────────────────────────────────────────────────

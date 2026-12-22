@@ -69,7 +69,7 @@ test('create a song from the form, see it in the library, open details, export',
   globalThis.confirm = () => true;
 
   // Node's fetch needs absolute URLs; a browser resolves '' against the page.
-  window.localStorage.setItem('music-box:settings:v1', JSON.stringify({ serverUrl: base }));
+  window.localStorage.setItem('music-box:settings:v1', JSON.stringify({ engine: "server", serverUrl: base }));
   process.on('unhandledRejection', (e) => console.error('unhandled', e));
   await import(pathToFileURL(join(ROOT, 'web', 'js', 'app.js')).href + '?ui');
   const $ = (s) => window.document.querySelector(s);
@@ -112,6 +112,20 @@ test('create a song from the form, see it in the library, open details, export',
   // OPFS holds two song folders
   const songsDir = await root.getDirectoryHandle('songs');
   assert.equal(songsDir.children.size, 2);
+  // Browser mode is explicit and must not probe the optional local server,
+  // even in a browser without WebGPU (like this jsdom fixture).
+  let serverRequests = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (...args) => { serverRequests++; return originalFetch(...args); };
+  $('#open-settings').click();
+  $('#settings-form').elements.engine.value = '';
+  $('#settings').close('save');
+  await until(() => $('#server-status').textContent.includes('WebGPU unavailable'));
+  assert.equal($('#server-notice').hidden, true);
+  assert.equal($('#model-panel').hidden, false);
+  assert.equal(serverRequests, 0, 'browser mode does not contact the server');
+  globalThis.fetch = originalFetch;
+
   window.musicBox.stop();
   window.close();
 });

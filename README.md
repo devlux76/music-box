@@ -30,7 +30,7 @@ The first time, press **Download** in the model box. The app downloads the YuE2 
 
 ## The local server (optional)
 
-The server is only needed if a browser can't use WebGPU, or if you'd rather use the MLX port. In Settings, **Make songs with** picks the browser, the server, or Automatic (the browser when it has WebGPU).
+The server is only needed if a browser can't use WebGPU, or if you'd rather use the MLX port. In Settings, **Make songs with** picks the browser, the server, or Default (the browser only). If WebGPU is unavailable, the browser shows that limitation instead of probing localhost. The server is only contacted when you select it explicitly.
 
 On an Apple Silicon Mac (the default 8-bit MLX model is 4.2 GB; 16 GB of memory should be enough, not yet measured):
 
