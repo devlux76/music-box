@@ -12,7 +12,7 @@ optional: the music-box server on your Mac (MLX port of YuE2), for browsers with
 - **GitHub Pages:** https://devlux76.github.io/music-box/ (once the repo is public and Pages is on)
 - **Locally, with no install:** serve the `web/` folder with any static server, for example `python3 -m http.server -d web 8080`, then open http://localhost:8080.
 
-The first time, press **Download** in the model box. The app downloads the YuE2 browser build (about 2.2 GB) once and keeps it in the browser's Cache Storage. After that it only reads the model from disk.
+The first time, press **Download** in the model box. It saves the model one file at a time in Cache Storage. After download, press **Load now** to compile the GPU sessions. If the browser closes, completed cached files are retained when storage permits. A Home Screen install can help storage persistence, but does not increase the memory available to the model. The full 2.2 GB model may exceed an iPhone’s WebKit/GPU memory budget; desktop WebGPU or the optional server are alternatives.
 
 ### What it needs
 

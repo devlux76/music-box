@@ -8,7 +8,7 @@ import { ServerClient } from './api.js';
 import { Library, defaultTitle } from './library.js';
 import { loadSettings, saveSettings } from './settings.js';
 import { parseSeed, randomSeed, seedsFor } from './seed.js';
-import { ENGINE, WebGpuEngine, buildEngineSource, clearModelCache, modelCacheInfo, webgpuAvailable } from './engine-webgpu.js';
+import { ENGINE, WebGpuEngine, buildEngineSource, clearModelCache, downloadModelCache, modelCacheInfo, webgpuAvailable } from './engine-webgpu.js';
 import { LocalRunner, tokenizerLoader, DEFAULT_SECONDS } from './runner.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -23,6 +23,16 @@ let serverInfo = null;
 let engine = null;   // WebGpuEngine, created on first use
 let runner = null;
 let engineSource = null;
+const GPU_STAGE = 'music-box:gpu-stage';
+function loadStage() { try { return localStorage.getItem(GPU_STAGE); } catch { return null; } }
+function markStage(s) { try { if (s) localStorage.setItem(GPU_STAGE, s); else localStorage.removeItem(GPU_STAGE); } catch {} }
+let interruptedGpu = loadStage();
+let loadingModel = false;
+async function kickBrowserJobs() {
+  interruptedGpu = null;
+  markStage('generating a song');
+  try { await runner.kick(); } finally { markStage(null); renderModelPanel(); }
+}
 const getEngineSource = () => (engineSource ??= buildEngineSource().catch((e) => { engineSource = null; throw e; }));
 const currentEngine = () => settings.engine === 'server' ? 'server' : 'webgpu';
 
@@ -177,6 +187,7 @@ function getEngine() {
   if (!engine) {
     engine = new WebGpuEngine({
       createWorker: async () => {
+        markStage('initializing the GPU');
         const { source } = await getEngineSource();
         return new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })), { type: 'module', name: 'yue2-webgpu' });
       },
@@ -190,8 +201,10 @@ function getEngine() {
         showModelProgress(loaded / ENGINE.modelBytes, allCached ? 'Reading the model from this browser…'
           : `Downloading the model: ${fmtBytes(loaded)} of ${fmtBytes(ENGINE.modelBytes)}`);
       } else if (m.type === 'status' && !engine.info) {
+        markStage(m.msg);
         showModelProgress(null, m.msg);
       } else if (m.type === 'ready') {
+        markStage(runner?.running ? 'generating a song' : null);
         renderModelPanel();
       } else if (m.type === 'error' && !engine.info) {
         $('#model-text').textContent = `The browser model could not start: ${m.msg}`;
@@ -220,7 +233,7 @@ async function renderModelPanel() {
   guidance.placeholder = useBrowser ? 'Not used here' : 'Default';
   fields().maxSeconds.placeholder = useBrowser ? String(DEFAULT_SECONDS) : 'Full';
   fields().maxSeconds.max = useBrowser ? '240' : '600';
-  if (!useBrowser) return;
+  if (!useBrowser || loadingModel) return;
   const load = $('#model-load');
   const clear = $('#model-clear');
   if (!webgpuAvailable()) {
@@ -240,7 +253,10 @@ async function renderModelPanel() {
   load.disabled = false;
   load.hidden = false;
   clear.hidden = info.files === 0;
-  if (info.complete) {
+  if (interruptedGpu) {
+    $('#model-text').textContent = `The browser closed while ${interruptedGpu}. This may be a memory limit. ${info.complete ? 'The downloaded model is still here; retry loading if you want.' : 'Some model files are missing; resume downloading without loading the GPU.'}`;
+    load.textContent = info.complete ? 'Retry load' : 'Resume download';
+  } else if (info.complete) {
     $('#model-text').textContent = `YuE2 is downloaded (${fmtBytes(info.bytes)} in this browser).`;
     load.textContent = 'Load now';
   } else if (info.files) {
@@ -253,21 +269,47 @@ async function renderModelPanel() {
 }
 
 async function loadModel() {
+  if (loadingModel) return;
+  loadingModel = true;
+  let error = null;
   try {
-    await getEngine().load();
+    // Request persistent storage during the button gesture, before download.
     await askPersist(true);
+    const cached = await modelCacheInfo();
+    if (!cached.complete) {
+      await downloadModelCache({ onProgress: ({ done, total, name }) =>
+        showModelProgress(done / total, `Saving model to disk: ${done}/${total} files — ${name}`) });
+      // Download and GPU compilation are separate actions.
+      interruptedGpu = null;
+    } else {
+      interruptedGpu = null;
+      markStage('loading the GPU model from disk');
+      showModelProgress(null, 'Loading the saved model into the GPU…');
+      await getEngine().load();
+      markStage(null);
+      if ((await lib.jobs()).some(j => j.kind === 'webgpu' && ['queued','running','importing'].includes(j.state))) {
+        kickBrowserJobs();
+      }
+    }
   } catch (e) {
-    $('#model-text').textContent = `The browser model could not start: ${e.message}`;
+    error = e.message;
+    markStage(null);
+  } finally {
+    loadingModel = false;
+  }
+  await renderModelPanel();
+  if (error) {
+    $('#model-text').textContent = `The model could not start: ${error}`;
     $('#model-bar').hidden = true;
     $('#model-load').disabled = false;
   }
-  renderModelPanel();
   renderStorage();
 }
 
 async function clearModel() {
   if (!confirm(`Remove the downloaded YuE2 model (${fmtBytes(ENGINE.modelBytes)}) from this browser? Your songs stay. You can download it again later.`)) return;
   await clearModelCache();
+  interruptedGpu = null; markStage(null);
   renderModelPanel();
   renderStorage();
 }
@@ -367,10 +409,15 @@ async function onCreate(event) {
     err.hidden = false;
     return;
   }
+  if (which === 'webgpu' && !engine?.info) {
+    err.textContent = 'Download and load the model using the panel first. This keeps model storage separate from GPU loading.';
+    err.hidden = false;
+    return;
+  }
   btn.disabled = true;
   try {
     await lib.startSongs({ ...v, seedSource: typed === null ? 'random' : 'manual' }, seeds, { engine: which });
-    if (which === 'webgpu') { getEngine(); runner.kick().then(renderModelPanel); }
+    if (which === 'webgpu') { getEngine(); kickBrowserJobs(); }
     if (!v.seedLocked) fields().seed.value = '';
     toast(seeds.length > 1 ? `Started ${seeds.length} versions (seeds ${seeds.join(', ')}).` : `Started with seed ${seeds[0]}.`);
     pollSoon(200);
@@ -717,9 +764,8 @@ async function main() {
   });
 
   await Promise.all([renderPresets(), renderLibrary(), renderQueue(), refreshServer(), renderModelPanel()]);
-  if ((await lib.jobs()).some((j) => j.kind === 'webgpu' && ['queued', 'running', 'importing'].includes(j.state))) {
-    if (webgpuAvailable()) { getEngine(); runner.kick().then(renderModelPanel); }
-  }
+  // Never automatically restart a GPU job on page load. Let the user load
+  // the model explicitly; a previous tab may have been killed for memory.
   const serverTimer = setInterval(refreshServer, 15000);
   if (serverInfo) {
     try { await lib.adoptServerJobs(); } catch { /* fine */ }

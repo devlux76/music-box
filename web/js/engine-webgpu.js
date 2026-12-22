@@ -69,6 +69,8 @@ export async function buildEngineSource({ fetchImpl = globalThis.fetch.bind(glob
   let worker = texts['worker.js'];
   for (const name of IMPORTS) worker = replaceOnce(worker, `from './${name}'`, `from '${urls[name]}'`);
   worker = replaceOnce(worker, REPO_LINE, `const REPO = ${JSON.stringify(MODEL_BASE)};`);
+  worker = replaceOnce(worker, 'const res = await fetch(url);',
+    'const res = await Promise.reject(new Error("Model file not readable from browser storage: " + name + ". Return to Download to retry."));');
   return { source: worker, urls, texts };
 }
 
@@ -92,6 +94,28 @@ export async function modelCacheInfo(cachesImpl = globalThis.caches) {
     out.complete = out.files === ENGINE.modelFiles.length;
   } catch { /* Cache API unavailable */ }
   return out;
+}
+
+/** Download to disk one file at a time without materializing model-sized JS buffers.
+ *  Completed files are retained if WebKit closes the tab or the network fails. */
+export async function downloadModelCache({ cachesImpl = globalThis.caches,
+  fetchImpl = globalThis.fetch.bind(globalThis), onProgress = () => {} } = {}) {
+  if (!cachesImpl) throw new Error('This browser does not provide model storage.');
+  const cache = await cachesImpl.open(ENGINE.cache);
+  let done = 0;
+  for (const name of ENGINE.modelFiles) {
+    const url = MODEL_BASE + name;
+    if (!(await cache.match(url))) {
+      onProgress({ done, total: ENGINE.modelFiles.length, name });
+      const response = await fetchImpl(url);
+      if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
+      // Give CacheStorage the response directly. No arrayBuffer() or cloning.
+      await cache.put(url, response);
+      if (!(await cache.match(url))) throw new Error(`Browser storage did not retain ${name}.`);
+    }
+    onProgress({ done: ++done, total: ENGINE.modelFiles.length, name });
+  }
+  return modelCacheInfo(cachesImpl);
 }
 
 export async function clearModelCache(cachesImpl = globalThis.caches) {

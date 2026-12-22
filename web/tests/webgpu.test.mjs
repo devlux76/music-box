@@ -11,7 +11,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { Database } from '../js/db.js';
 import { SongFiles } from '../js/opfs.js';
 import { Library } from '../js/library.js';
-import { WebGpuEngine, buildEngineSource, ENGINE, MODEL_BASE } from '../js/engine-webgpu.js';
+import { WebGpuEngine, buildEngineSource, downloadModelCache, modelCacheInfo, ENGINE, MODEL_BASE } from '../js/engine-webgpu.js';
 import { LocalRunner, engineOptions, scorePrefix } from '../js/runner.js';
 import { wavBytes, npyBytes, songFilesFromEngine } from '../js/artifacts.js';
 import { FakeDir } from './fake-opfs.mjs';
@@ -163,4 +163,27 @@ test('the pinned engine code downloads, matches its hashes and rewrites cleanly'
   writeFileSync(join(dir, 'worker.mjs'), built.source);
   execFileSync('node', ['--check', join(dir, 'worker.mjs')]);
   for (const name of ['tokenizer.js', 'dec.js', 'nar.js']) assert.ok(built.texts[name].length > 1000);
+});
+
+test('disk-only model download resumes missing files without reading their buffers', async () => {
+  const entries = new Map([[MODEL_BASE + ENGINE.modelFiles[0], new Response('cached')]]);
+  const cache = { match: async url => entries.get(url), put: async (url, response) => {
+    assert.equal(typeof response.arrayBuffer, 'function');
+    entries.set(url, response);
+  } };
+  const cachesImpl = { open: async () => cache, has: async () => true };
+  const calls = [];
+  const fetchImpl = async url => {
+    calls.push(url);
+    const response = new Response('bytes', { headers: { 'content-length': '5' } });
+    response.arrayBuffer = () => { throw new Error('must stream'); };
+    return response;
+  };
+  const info = await downloadModelCache({ cachesImpl, fetchImpl });
+  assert.equal(info.complete, true);
+  assert.equal(calls.length, ENGINE.modelFiles.length - 1);
+  calls.length = 0;
+  await downloadModelCache({ cachesImpl, fetchImpl });
+  assert.equal(calls.length, 0);
+  assert.equal((await modelCacheInfo(cachesImpl)).complete, true);
 });
